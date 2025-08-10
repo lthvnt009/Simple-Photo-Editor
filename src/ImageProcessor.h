@@ -22,6 +22,11 @@ public:
     static cv::Mat rotate(const cv::Mat &source, double angle); // 90, 180, 270
     static cv::Mat rotateArbitrary(const cv::Mat &source, double angle); // Góc tùy ý
     static cv::Mat flip(const cv::Mat &source, int flipCode);
+
+    // Chức năng mới
+    static void applyRoundedCorners(cv::Mat &image, int cornerRadius);
+    // SỬA LỖI: Thay đổi tham số để hỗ trợ Unicode
+    static cv::Mat drawTextWithBackground(const cv::Mat &image, const QString& text);
 };
 
 #endif // IMAGEPROCESSOR_H

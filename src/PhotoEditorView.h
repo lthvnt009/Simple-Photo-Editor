@@ -31,13 +31,9 @@ public:
     QRectF getSelectionInSceneCoords() const;
     QGraphicsPixmapItem* getPhotoItem() const { return m_photoItem; }
 
-    void mergeImage(const QPixmap& pixmap);
-    void bringToFront();
-    void sendToBack();
-
 signals:
     void cropConfirmed();
-    void imageDropped(const QString& filePath); // Signal mới
+    void imageDropped(const QString& filePath);
 
 protected:
     void mousePressEvent(QMouseEvent *event) override;

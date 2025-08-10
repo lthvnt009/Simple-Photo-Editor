@@ -2,6 +2,8 @@
 #include <QFile>
 #include <QByteArray>
 #include <vector>
+#include <QPainter>
+#include <QFont>
 
 ImageProcessor::ImageProcessor() {}
 
@@ -13,14 +15,20 @@ cv::Mat ImageProcessor::loadImageFromPath(const QString &imagePath) {
     QByteArray byteArray = file.readAll();
     file.close();
     std::vector<char> data(byteArray.data(), byteArray.data() + byteArray.size());
-    return cv::imdecode(cv::Mat(data), cv::IMREAD_COLOR);
+    cv::Mat img = cv::imdecode(cv::Mat(data), cv::IMREAD_UNCHANGED); // Đọc cả kênh alpha
+
+    // Nếu ảnh không có kênh alpha, thêm vào để xử lý đồng nhất
+    if (img.channels() == 3) {
+        cv::cvtColor(img, img, cv::COLOR_BGR2BGRA);
+    }
+    return img;
 }
 
 QImage ImageProcessor::cvMatToQImage(const cv::Mat &inMat) {
     switch (inMat.type()) {
         case CV_8UC4: {
             QImage image(inMat.data, inMat.cols, inMat.rows, static_cast<int>(inMat.step), QImage::Format_ARGB32);
-            return image;
+            return image.copy();
         }
         case CV_8UC3: {
             QImage image(inMat.data, inMat.cols, inMat.rows, static_cast<int>(inMat.step), QImage::Format_RGB888);
@@ -28,7 +36,7 @@ QImage ImageProcessor::cvMatToQImage(const cv::Mat &inMat) {
         }
         case CV_8UC1: {
             QImage image(inMat.data, inMat.cols, inMat.rows, static_cast<int>(inMat.step), QImage::Format_Grayscale8);
-            return image;
+            return image.copy();
         }
         default: break;
     }
@@ -41,25 +49,18 @@ QPixmap ImageProcessor::cvMatToQPixmap(const cv::Mat &inMat) {
 
 cv::Mat ImageProcessor::qImageToCvMat(const QImage &inImage) {
     cv::Mat mat;
-    switch (inImage.format()) {
-        case QImage::Format_ARGB32:
-        case QImage::Format_ARGB32_Premultiplied:
-            mat = cv::Mat(inImage.height(), inImage.width(), CV_8UC4, const_cast<uchar*>(inImage.bits()), inImage.bytesPerLine());
-            break;
-        case QImage::Format_RGB888:
-            mat = cv::Mat(inImage.height(), inImage.width(), CV_8UC3, const_cast<uchar*>(inImage.bits()), inImage.bytesPerLine());
-            cv::cvtColor(mat, mat, cv::COLOR_RGB2BGR);
-            break;
-        case QImage::Format_Grayscale8:
-            mat = cv::Mat(inImage.height(), inImage.width(), CV_8UC1, const_cast<uchar*>(inImage.bits()), inImage.bytesPerLine());
-            break;
-        default:
-            QImage temp = inImage.convertToFormat(QImage::Format_RGB888);
-            mat = cv::Mat(temp.height(), temp.width(), CV_8UC3, const_cast<uchar*>(temp.bits()), temp.bytesPerLine());
-            cv::cvtColor(mat, mat, cv::COLOR_RGB2BGR);
-            break;
+    QImage::Format format = inImage.format();
+    if (format == QImage::Format_ARGB32 || format == QImage::Format_ARGB32_Premultiplied) {
+        mat = cv::Mat(inImage.height(), inImage.width(), CV_8UC4, const_cast<uchar*>(inImage.bits()), inImage.bytesPerLine()).clone();
+    } else if (format == QImage::Format_RGB888) {
+        mat = cv::Mat(inImage.height(), inImage.width(), CV_8UC3, const_cast<uchar*>(inImage.bits()), inImage.bytesPerLine());
+        cv::cvtColor(mat, mat, cv::COLOR_RGB2BGR);
+        mat = mat.clone();
+    } else {
+        QImage temp = inImage.convertToFormat(QImage::Format_ARGB32);
+        mat = cv::Mat(temp.height(), temp.width(), CV_8UC4, const_cast<uchar*>(temp.bits()), temp.bytesPerLine()).clone();
     }
-    return mat.clone();
+    return mat;
 }
 
 
@@ -83,7 +84,6 @@ cv::Mat ImageProcessor::resize(const cv::Mat &source, double percentage) {
     return resize(source, new_width, new_height, false);
 }
 
-// SỬA LỖI: Đổi thứ tự tham số để khớp với file .h
 cv::Mat ImageProcessor::crop(const cv::Mat &source, const cv::Rect &roi) {
     cv::Rect valid_roi = roi & cv::Rect(0, 0, source.cols, source.rows);
     if (valid_roi.width > 0 && valid_roi.height > 0) {
@@ -118,7 +118,7 @@ cv::Mat ImageProcessor::rotateArbitrary(const cv::Mat &source, double angle) {
     rot.at<double>(1, 2) += bbox.height / 2.0 - center.y;
 
     cv::Mat dst;
-    cv::warpAffine(source, dst, rot, bbox.size());
+    cv::warpAffine(source, dst, rot, bbox.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0,0,0,0));
     return dst;
 }
 
@@ -127,4 +127,74 @@ cv::Mat ImageProcessor::flip(const cv::Mat &source, int flipCode) {
     cv::Mat flipped_image;
     cv::flip(source, flipped_image, flipCode);
     return flipped_image;
+}
+
+void ImageProcessor::applyRoundedCorners(cv::Mat &image, int cornerRadius) {
+    if (cornerRadius <= 0 || image.empty()) return;
+    
+    if (image.channels() == 3) {
+        cv::cvtColor(image, image, cv::COLOR_BGR2BGRA);
+    }
+
+    int h = image.rows;
+    int w = image.cols;
+
+    cv::Mat mask = cv::Mat::zeros(image.size(), CV_8UC1);
+    
+    cv::circle(mask, cv::Point(cornerRadius, cornerRadius), cornerRadius, cv::Scalar(255), -1);
+    cv::circle(mask, cv::Point(w - cornerRadius, cornerRadius), cornerRadius, cv::Scalar(255), -1);
+    cv::circle(mask, cv::Point(cornerRadius, h - cornerRadius), cornerRadius, cv::Scalar(255), -1);
+    cv::circle(mask, cv::Point(w - cornerRadius, h - cornerRadius), cornerRadius, cv::Scalar(255), -1);
+    
+    cv::rectangle(mask, cv::Point(cornerRadius, 0), cv::Point(w - cornerRadius, h), cv::Scalar(255), -1);
+    cv::rectangle(mask, cv::Point(0, cornerRadius), cv::Point(w, h - cornerRadius), cv::Scalar(255), -1);
+
+    std::vector<cv::Mat> channels;
+    cv::split(image, channels);
+    cv::bitwise_and(channels[3], mask, channels[3]);
+    cv::merge(channels, image);
+}
+
+// SỬA LỖI: Dùng QPainter để vẽ text hỗ trợ Unicode
+cv::Mat ImageProcessor::drawTextWithBackground(const cv::Mat &image, const QString& text) {
+    if (image.empty() || text.isEmpty()) return image.clone();
+
+    // Chuyển cv::Mat sang QImage để vẽ
+    QImage qImage = cvMatToQImage(image);
+    if(qImage.format() != QImage::Format_ARGB32) {
+        qImage = qImage.convertToFormat(QImage::Format_ARGB32);
+    }
+    
+    QPainter painter(&qImage);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+
+    // Cài đặt font
+    QFont font("Arial", 12);
+    font.setBold(true);
+    painter.setFont(font);
+
+    // Lấy kích thước text
+    QFontMetrics fm(font);
+    QRect textRect = fm.boundingRect(text);
+    int padding = 5;
+
+    // Vị trí ở góc dưới bên trái
+    int x = 10;
+    int y = qImage.height() - textRect.height() - 10;
+
+    // Vẽ background cho text
+    QRect bgRect(x, y - padding, textRect.width() + 2 * padding, textRect.height() + 2 * padding);
+    painter.setBrush(QColor(0, 0, 0, 150)); // Màu đen, bán trong suốt
+    painter.setPen(Qt::NoPen);
+    painter.drawRoundedRect(bgRect, 5, 5);
+
+    // Vẽ text
+    painter.setPen(Qt::white);
+    painter.drawText(x + padding, y + fm.ascent(), text);
+    
+    painter.end();
+
+    // Chuyển QImage đã vẽ trở lại cv::Mat
+    return qImageToCvMat(qImage);
 }

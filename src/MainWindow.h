@@ -27,6 +27,7 @@
 
 #include "PhotoEditorView.h"
 #include "ImageProcessor.h"
+#include "MergePanel.h" // File mới
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
@@ -60,52 +61,6 @@ protected:
     }
 };
 
-
-class MergeListWidget : public QListWidget {
-    Q_OBJECT
-public:
-    explicit MergeListWidget(QWidget *parent = nullptr) : QListWidget(parent) {
-        setAcceptDrops(true);
-        setIconSize(QSize(100, 100));
-        setViewMode(QListWidget::IconMode);
-        setFlow(QListWidget::LeftToRight);
-        setWrapping(true);
-        setWordWrap(false);
-        setSpacing(10);
-        setDragDropMode(QAbstractItemView::InternalMove);
-        // Tùy chỉnh stylesheet để loại bỏ vùng chọn text
-        setStyleSheet("QListWidget::item { padding: 5px; }");
-    }
-protected:
-    void dragEnterEvent(QDragEnterEvent *event) override {
-        if (event->mimeData()->hasUrls()) {
-            event->acceptProposedAction();
-        } else {
-            QListWidget::dragEnterEvent(event);
-        }
-    }
-
-    void dragMoveEvent(QDragMoveEvent *event) override {
-        if (event->mimeData()->hasUrls()) {
-            event->acceptProposedAction();
-        } else {
-            QListWidget::dragMoveEvent(event);
-        }
-    }
-
-    void dropEvent(QDropEvent *event) override {
-        if (event->mimeData()->hasUrls()) {
-            emit imagesDropped(event->mimeData()->urls());
-            event->acceptProposedAction();
-        } else {
-            QListWidget::dropEvent(event);
-        }
-    }
-signals:
-    void imagesDropped(const QList<QUrl>& urls);
-};
-
-
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -118,15 +73,17 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 private slots:
-    // Slots cho UI
+    // UI Slots
     void onDirectorySelected(const QModelIndex &index);
     void onThumbnailSelected(QListWidgetItem *item);
     void onThumbnailGenerationFinished();
     void onImageDropped(const QString& filePath);
 
-    // Slots cho các Action chính
+    // Main Action Slots
     void openDirectory();
+    void save();
     void saveAs();
+    void copyToClipboard();
     void undo();
     void redo();
     void flipHorizontal();
@@ -134,29 +91,25 @@ private slots:
     void rotateLeft();
     void rotateRight();
     
-    // Slots cho panel chức năng
+    // Functional Panel Slots
     void applyCropFromView();
     void applyResize();
     void onCropRatioSelected(int id);
     
-    // Slots cho panel gộp ảnh
-    void addImagesToMergeList();
-    void addDroppedImagesToMergeList(const QList<QUrl>& urls);
-    void removeSelectedMergeImage();
-    void executeMerge();
-    void previewMerge();
+    // Merge Panel Integration
+    void onImageMerged(const cv::Mat& mergedImage);
+    void showMergePanel();
     void exitMergeMode();
 
-    // Slots để hiển thị các panel chức năng
+    // Contextual Panel Display Slots
     void showCropPanel();
     void showResizePanel();
     void showFlipPanel();
     void showRotatePanel();
-    void showMergePanel();
     void showFreeRotatePanel();
     void showStraightenPanel();
 
-    // Slots cho các panel mới (xoay, làm thẳng)
+    // New Rotation Panel Slots
     void performFreeRotation(int angle);
     void performStraighten(int angle);
     void applyRotation();
@@ -172,7 +125,6 @@ private:
     QWidget* createResizePanel();
     QWidget* createFlipPanel();
     QWidget* createRotatePanel();
-    QWidget* createMergePanel();
     QWidget* createFreeRotatePanel();
     QWidget* createStraightenPanel();
     void createConnections();
@@ -182,19 +134,11 @@ private:
     void startRotation(QToolBar* toolbar);
     void pushToUndoStack();
     void updateUndoRedoActions();
-    cv::Mat generateMergedImage();
 
     void loadSettings();
     void saveSettings();
     void loadThumbnails(const QString &path);
     
-    QIcon createResizeIcon();
-    QIcon createCropIcon();
-    QIcon createRotateIcon(bool clockwise);
-    QIcon createFreeRotateIcon();
-    QIcon createStraightenIcon();
-    QIcon createFlipIcon(bool vertical);
-
     // UI components
     QSplitter *m_mainSplitter;
     QSplitter *m_leftSplitter;
@@ -203,7 +147,7 @@ private:
     
     QStackedWidget* m_mainAreaStackedWidget;
     PhotoEditorView *m_photoView;
-    QWidget* m_mergeWidget;
+    MergePanel* m_mergePanel; // Panel gộp ảnh mới
     
     // Contextual Toolbars
     QToolBar* m_cropToolBar;
@@ -213,7 +157,7 @@ private:
     QToolBar* m_freeRotateToolBar;
     QToolBar* m_straightenToolBar;
 
-    // Widgets cho panel Cắt
+    // Crop Panel Widgets
     QButtonGroup* m_cropRatioGroup;
     QWidget* m_customCropInputsWidget;
     QLineEdit* m_customRatioWidthEdit;
@@ -223,31 +167,23 @@ private:
     QRadioButton* m_customRatioRadio;
     QRadioButton* m_customDimRadio;
 
-    // Widgets cho panel resize
+    // Resize Panel Widgets
     QLineEdit *m_widthEdit;
     QLineEdit *m_heightEdit;
     QLineEdit *m_percentEdit;
     QButtonGroup* m_resizeModeGroup;
 
-    // Widgets cho panel xoay/làm thẳng
+    // Rotation Panel Widgets
     QSlider* m_freeRotateSlider;
     QDoubleSpinBox* m_freeRotateSpinBox;
     QSlider* m_straightenSlider;
     QDoubleSpinBox* m_straightenSpinBox;
 
-    // Widgets cho panel gộp ảnh
-    MergeListWidget *m_mergeImageList;
-    QSpinBox *m_separationSpinBox;
-    QRadioButton* m_horizontalMergeRadio;
-    QRadioButton* m_verticalMergeRadio;
-
     // Undo/Redo
     QStack<cv::Mat> m_undoStack;
     QStack<cv::Mat> m_redoStack;
-    QAction *m_undoAct;
-    QAction *m_redoAct;
 
-    // Models and data
+    // Data models
     QFileSystemModel *m_dirModel;
     QSettings *m_settings;
     QString m_currentImagePath;
@@ -259,6 +195,10 @@ private:
 
     // Actions
     QAction *m_openDirAct;
+    QAction *m_saveAct; // Mới
     QAction *m_saveAsAct;
+    QAction *m_copyAct; // Mới
+    QAction *m_undoAct;
+    QAction *m_redoAct;
 };
 #endif // MAINWINDOW_H

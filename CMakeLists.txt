@@ -37,6 +37,9 @@ add_executable(PhotoEditor
     src/ImageProcessor.cpp
     src/PhotoEditorView.h
     src/PhotoEditorView.cpp
+    src/MergePanel.h
+    src/MergePanel.cpp
+    src/IconFactory.h
 )
 
 # Liên kết với các thư viện

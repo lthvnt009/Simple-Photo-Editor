@@ -15,8 +15,11 @@ int main(int argc, char *argv[])
     darkPalette.setColor(QPalette::WindowText, Qt::white);
     darkPalette.setColor(QPalette::Base, QColor(25, 25, 25));
     darkPalette.setColor(QPalette::AlternateBase, QColor(53, 53, 53));
-    darkPalette.setColor(QPalette::ToolTipBase, Qt::white);
+    
+    // SỬA LỖI: Sửa màu tooltip để có thể nhìn thấy
+    darkPalette.setColor(QPalette::ToolTipBase, QColor(42, 42, 42));
     darkPalette.setColor(QPalette::ToolTipText, Qt::white);
+    
     darkPalette.setColor(QPalette::Text, Qt::white);
     darkPalette.setColor(QPalette::Button, QColor(53, 53, 53));
     darkPalette.setColor(QPalette::ButtonText, Qt::white);

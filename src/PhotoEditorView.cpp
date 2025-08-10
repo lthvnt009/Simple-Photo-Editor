@@ -11,7 +11,7 @@
 #include <QMimeData>
 #include <QPainterPath>
 
-const int HANDLE_SIZE = 8;
+const int HANDLE_SIZE = 10;
 
 PhotoEditorView::PhotoEditorView(QWidget *parent)
     : QGraphicsView(parent), m_photoItem(nullptr) {
@@ -29,7 +29,9 @@ PhotoEditorView::PhotoEditorView(QWidget *parent)
     m_antsTimer = new QTimer(this);
     connect(m_antsTimer, &QTimer::timeout, this, [this](){
         m_antsOffset = (m_antsOffset + 1) % 10;
-        viewport()->update();
+        if (m_currentMode == Mode::Crop) {
+            viewport()->update();
+        }
     });
 }
 
@@ -48,13 +50,12 @@ void PhotoEditorView::clearView() {
 }
 
 QPixmap PhotoEditorView::getSceneAsPixmap() {
-    m_scene->clearSelection();
-    m_scene->setSceneRect(m_scene->itemsBoundingRect());
-    QImage image(m_scene->sceneRect().size().toSize(), QImage::Format_ARGB32);
-    image.fill(Qt::transparent);
-    QPainter painter(&image);
-    m_scene->render(&painter);
-    return QPixmap::fromImage(image);
+    if (!m_photoItem) return QPixmap();
+    // Nếu đang ở chế độ crop, chỉ trả về phần đã crop
+    if (m_currentMode == Mode::Crop && !m_selectionRect.isEmpty()) {
+        return m_photoItem->pixmap().copy(m_selectionRect.toRect());
+    }
+    return m_photoItem->pixmap();
 }
 
 void PhotoEditorView::setMode(Mode mode) {
@@ -74,44 +75,14 @@ void PhotoEditorView::setMode(Mode mode) {
 
 void PhotoEditorView::setCropAspectRatio(double ratio) {
     m_aspectRatio = ratio;
-    // Xóa vùng chọn cũ khi đổi tỉ lệ
     m_selectionRect = QRectF();
     viewport()->update();
 }
 
 QRectF PhotoEditorView::getSelectionInSceneCoords() const {
-    return m_selectionRect.normalized();
-}
-
-void PhotoEditorView::mergeImage(const QPixmap& pixmap) {
-    QGraphicsPixmapItem *newItem = m_scene->addPixmap(pixmap);
-    newItem->setFlag(QGraphicsItem::ItemIsMovable);
-    newItem->setFlag(QGraphicsItem::ItemIsSelectable);
-    newItem->setPos(mapToScene(viewport()->rect().center()) - QPointF(pixmap.width()/2.0, pixmap.height()/2.0));
-}
-
-void PhotoEditorView::bringToFront() {
-    if (m_scene->selectedItems().isEmpty()) return;
-    qreal maxZ = 0;
-    QGraphicsItem *selectedItem = m_scene->selectedItems().first();
-    for (QGraphicsItem *item : m_scene->items()) {
-        if (item != selectedItem && item->zValue() >= maxZ) {
-            maxZ = item->zValue();
-        }
-    }
-    selectedItem->setZValue(maxZ + 1);
-}
-
-void PhotoEditorView::sendToBack() {
-    if (m_scene->selectedItems().isEmpty()) return;
-    qreal minZ = 0;
-    QGraphicsItem *selectedItem = m_scene->selectedItems().first();
-    for (QGraphicsItem *item : m_scene->items()) {
-        if (item != selectedItem && item->zValue() <= minZ) {
-            minZ = item->zValue();
-        }
-    }
-    selectedItem->setZValue(minZ - 1);
+    if (!m_photoItem) return QRectF();
+    // Giới hạn vùng chọn trong phạm vi của ảnh
+    return m_selectionRect.normalized().intersected(m_photoItem->boundingRect());
 }
 
 void PhotoEditorView::mousePressEvent(QMouseEvent *event) {
@@ -122,6 +93,7 @@ void PhotoEditorView::mousePressEvent(QMouseEvent *event) {
         if (m_activeHandle != NoHandle) {
             m_isDragging = true;
         } else {
+            // Bắt đầu vẽ vùng chọn mới
             m_antsTimer->stop();
             m_selectionRect = QRectF(m_dragStartPos, QSizeF());
             m_isDragging = true;
@@ -137,6 +109,7 @@ void PhotoEditorView::mouseMoveEvent(QMouseEvent *event) {
         if (m_isDragging) {
             resizeSelection(mapToScene(event->pos()));
         } else {
+            // Chỉ cập nhật cursor khi không kéo thả
             updateCursor(event->pos());
         }
     } else {
@@ -147,7 +120,7 @@ void PhotoEditorView::mouseMoveEvent(QMouseEvent *event) {
 void PhotoEditorView::mouseReleaseEvent(QMouseEvent *event) {
     if (m_currentMode == Mode::Crop && event->button() == Qt::LeftButton) {
         m_isDragging = false;
-        m_activeHandle = NoHandle;
+        // m_activeHandle = NoHandle; // Không reset ở đây để giữ cursor
         if (!m_selectionRect.isEmpty() && m_selectionRect.isValid()) {
             m_antsTimer->start(50); 
         }
@@ -157,28 +130,55 @@ void PhotoEditorView::mouseReleaseEvent(QMouseEvent *event) {
 }
 
 void PhotoEditorView::keyPressEvent(QKeyEvent *event) {
-    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && m_currentMode == Mode::Crop && !m_selectionRect.isEmpty()) {
-        emit cropConfirmed();
-    } else if (event->key() == Qt::Key_Escape) {
-        setMode(Mode::None); 
+    // Di chuyển vùng chọn bằng phím mũi tên
+    if (m_currentMode == Mode::Crop && !m_selectionRect.isEmpty()) {
+        QPointF delta(0, 0);
+        int step = (event->modifiers() & Qt::ShiftModifier) ? 10 : 1; // Giữ Shift để di chuyển nhanh hơn
+
+        switch (event->key()) {
+            case Qt::Key_Up:    delta.setY(-step); break;
+            case Qt::Key_Down:  delta.setY(step);  break;
+            case Qt::Key_Left:  delta.setX(-step); break;
+            case Qt::Key_Right: delta.setX(step);  break;
+            case Qt::Key_Return:
+            case Qt::Key_Enter:
+                emit cropConfirmed();
+                return;
+            case Qt::Key_Escape:
+                setMode(Mode::None);
+                return;
+            default:
+                QGraphicsView::keyPressEvent(event);
+                return;
+        }
+
+        if (delta != QPointF(0, 0)) {
+            moveSelection(delta);
+            return;
+        }
     }
-    else {
-        QGraphicsView::keyPressEvent(event);
-    }
+    
+    QGraphicsView::keyPressEvent(event);
 }
 
 void PhotoEditorView::drawBackground(QPainter *painter, const QRectF &rect) {
     QGraphicsView::drawBackground(painter, rect);
 
-    if (m_currentMode == Mode::Crop && !m_selectionRect.isEmpty()) {
+    // Làm tối vùng bên ngoài vùng chọn
+    if (m_currentMode == Mode::Crop && !m_selectionRect.isEmpty() && m_photoItem) {
         painter->save();
-        QPainterPath path;
-        path.addRect(m_scene->sceneRect()); // Toàn bộ scene
-        QPainterPath selectionPath;
-        selectionPath.addRect(m_selectionRect);
-        path -= selectionPath; // Trừ đi vùng chọn
+        painter->setRenderHint(QPainter::Antialiasing, false); // Tắt khử răng cưa để vẽ nhanh hơn
         
-        painter->setBrush(QColor(0, 0, 0, 100));
+        QPainterPath path;
+        // Vùng bên ngoài là toàn bộ sceneRect, nhưng được chuyển đổi sang viewport coordinates
+        path.addRect(mapFromScene(m_scene->sceneRect()).boundingRect());
+        QPainterPath selectionPath;
+        selectionPath.addRect(mapFromScene(m_selectionRect).boundingRect());
+        
+        // Vùng cần làm tối = Toàn bộ - Vùng chọn
+        path = path.subtracted(selectionPath);
+        
+        painter->setBrush(QColor(0, 0, 0, 120)); // Màu đen, trong suốt 50%
         painter->setPen(Qt::NoPen);
         painter->drawPath(path);
         painter->restore();
@@ -188,11 +188,13 @@ void PhotoEditorView::drawBackground(QPainter *painter, const QRectF &rect) {
 void PhotoEditorView::paintEvent(QPaintEvent *event) {
     QGraphicsView::paintEvent(event);
 
+    // Vẽ đường kiến bò và các handle
     if (m_currentMode == Mode::Crop && !m_selectionRect.isNull() && m_selectionRect.isValid()) {
         QPainter painter(viewport());
         painter.setRenderHint(QPainter::Antialiasing);
         QRectF viewRect = mapFromScene(m_selectionRect).boundingRect();
         
+        // Đường kiến bò
         QPen whitePen(Qt::white, 1, Qt::CustomDashLine);
         whitePen.setDashPattern({5, 5});
         whitePen.setDashOffset(m_antsOffset);
@@ -207,8 +209,8 @@ void PhotoEditorView::paintEvent(QPaintEvent *event) {
 
         // Vẽ các handle
         painter.setBrush(Qt::white);
-        painter.setPen(Qt::black);
-        for (int i = TopLeft; i <= Center; ++i) {
+        painter.setPen(QPen(Qt::black, 1));
+        for (int i = TopLeft; i <= Left; ++i) { // Không vẽ handle Center
             painter.drawRect(getHandleRect(static_cast<Handle>(i)));
         }
     }
@@ -218,13 +220,11 @@ void PhotoEditorView::dragEnterEvent(QDragEnterEvent *event) {
     if (event->mimeData()->hasUrls()) event->acceptProposedAction();
 }
 
-// *** ĐÃ CẬP NHẬT ***
 void PhotoEditorView::dropEvent(QDropEvent *event) {
     const QMimeData* mimeData = event->mimeData();
     if (mimeData->hasUrls()) {
         QList<QUrl> urls = mimeData->urls();
         if (!urls.isEmpty()) {
-            // Phát tín hiệu để MainWindow xử lý việc mở ảnh
             emit imageDropped(urls.first().toLocalFile());
         }
         event->acceptProposedAction();
@@ -243,60 +243,67 @@ void PhotoEditorView::wheelEvent(QWheelEvent *event) {
 
 void PhotoEditorView::updateCursor(const QPoint& pos) {
     Handle handle = getHandleAt(pos);
-    switch (handle) {
-        case TopLeft:
-        case BottomRight:
-            setCursor(Qt::SizeFDiagCursor);
-            break;
-        case TopRight:
-        case BottomLeft:
-            setCursor(Qt::SizeBDiagCursor);
-            break;
-        case Top:
-        case Bottom:
-            setCursor(Qt::SizeVerCursor);
-            break;
-        case Left:
-        case Right:
-            setCursor(Qt::SizeHorCursor);
-            break;
-        case Center:
-            setCursor(Qt::SizeAllCursor);
-            break;
-        default:
-            setCursor(Qt::CrossCursor);
-            break;
+    if (handle == NoHandle) {
+        setCursor(Qt::CrossCursor);
+    } else if (handle == Center) {
+        setCursor(Qt::SizeAllCursor);
+    } else if (handle == TopLeft || handle == BottomRight) {
+        setCursor(Qt::SizeFDiagCursor);
+    } else if (handle == TopRight || handle == BottomLeft) {
+        setCursor(Qt::SizeBDiagCursor);
+    } else if (handle == Top || handle == Bottom) {
+        setCursor(Qt::SizeVerCursor);
+    } else { // Left or Right
+        setCursor(Qt::SizeHorCursor);
     }
 }
 
-void PhotoEditorView::moveSelection(const QPointF& delta) {
-    m_selectionRect.translate(delta);
+void PhotoEditorView::moveSelection(const QPointF& sceneDelta) {
+    if (!m_photoItem) return;
+    
+    QRectF newRect = m_selectionRect.translated(sceneDelta);
+
+    // Giới hạn không cho vùng chọn di chuyển ra ngoài ảnh
+    QRectF photoBounds = m_photoItem->boundingRect();
+    if (newRect.left() < photoBounds.left()) newRect.moveLeft(photoBounds.left());
+    if (newRect.right() > photoBounds.right()) newRect.moveRight(photoBounds.right());
+    if (newRect.top() < photoBounds.top()) newRect.moveTop(photoBounds.top());
+    if (newRect.bottom() > photoBounds.bottom()) newRect.moveBottom(photoBounds.bottom());
+
+    m_selectionRect = newRect;
     viewport()->update();
 }
 
+
 void PhotoEditorView::resizeSelection(const QPointF& scenePos) {
+    if (!m_photoItem) return;
     QRectF newRect = m_selectionRect.normalized();
-    QPointF anchor;
+    
+    // Giới hạn điểm kéo trong phạm vi ảnh
+    QPointF constrainedPos = scenePos;
+    QRectF photoBounds = m_photoItem->boundingRect();
+    constrainedPos.setX(qBound(photoBounds.left(), constrainedPos.x(), photoBounds.right()));
+    constrainedPos.setY(qBound(photoBounds.top(), constrainedPos.y(), photoBounds.bottom()));
 
     switch (m_activeHandle) {
         case Center:
-            moveSelection(scenePos - m_dragStartPos);
-            m_dragStartPos = scenePos;
+            moveSelection(constrainedPos - m_dragStartPos);
+            m_dragStartPos = constrainedPos; // Cập nhật lại điểm bắt đầu kéo
             return;
-        case TopLeft: newRect.setTopLeft(scenePos); anchor = newRect.bottomRight(); break;
-        case Top: newRect.setTop(scenePos.y()); anchor = newRect.bottomLeft(); break;
-        case TopRight: newRect.setTopRight(scenePos); anchor = newRect.bottomLeft(); break;
-        case Right: newRect.setRight(scenePos.x()); anchor = newRect.topLeft(); break;
-        case BottomRight: newRect.setBottomRight(scenePos); anchor = newRect.topLeft(); break;
-        case Bottom: newRect.setBottom(scenePos.y()); anchor = newRect.topLeft(); break;
-        case BottomLeft: newRect.setBottomLeft(scenePos); anchor = newRect.topRight(); break;
-        case Left: newRect.setLeft(scenePos.x()); anchor = newRect.topRight(); break;
+        case TopLeft: newRect.setTopLeft(constrainedPos); break;
+        case Top: newRect.setTop(constrainedPos.y()); break;
+        case TopRight: newRect.setTopRight(constrainedPos); break;
+        case Right: newRect.setRight(constrainedPos.x()); break;
+        case BottomRight: newRect.setBottomRight(constrainedPos); break;
+        case Bottom: newRect.setBottom(constrainedPos.y()); break;
+        case BottomLeft: newRect.setBottomLeft(constrainedPos); break;
+        case Left: newRect.setLeft(constrainedPos.x()); break;
         default: return;
     }
     
     m_selectionRect = newRect.normalized();
     if (m_aspectRatio > 0) {
-        adjustSelectionToAspectRatio(anchor);
+        adjustSelectionToAspectRatio(m_dragStartPos);
     }
     viewport()->update();
 }
@@ -306,55 +313,54 @@ QRectF PhotoEditorView::getHandleRect(Handle handle) const {
     QPointF center; 
     switch (handle) {
         case TopLeft: center = rect.topLeft(); break;
-        case Top: center = QPointF(rect.left() + rect.width()/2.0, rect.top()); break;
+        case Top: center = QPointF(rect.center().x(), rect.top()); break;
         case TopRight: center = rect.topRight(); break;
-        case Right: center = QPointF(rect.right(), rect.top() + rect.height()/2.0); break;
+        case Right: center = QPointF(rect.right(), rect.center().y()); break;
         case BottomRight: center = rect.bottomRight(); break;
-        case Bottom: center = QPointF(rect.left() + rect.width()/2.0, rect.bottom()); break;
+        case Bottom: center = QPointF(rect.center().x(), rect.bottom()); break;
         case BottomLeft: center = rect.bottomLeft(); break;
-        case Left: center = QPointF(rect.left(), rect.top() + rect.height()/2.0); break;
+        case Left: center = QPointF(rect.left(), rect.center().y()); break;
         case Center: center = rect.center(); break;
         default: return QRectF();
     }
-    return QRectF(center.x() - HANDLE_SIZE/2.0, center.y() - HANDLE_SIZE/2.0, HANDLE_SIZE, HANDLE_SIZE);
+    return QRectF(center - QPointF(HANDLE_SIZE/2.0, HANDLE_SIZE/2.0), QSizeF(HANDLE_SIZE, HANDLE_SIZE));
 }
 
 PhotoEditorView::Handle PhotoEditorView::getHandleAt(const QPoint& pos) const {
     if (m_selectionRect.isEmpty()) return NoHandle;
-    for (int i = TopLeft; i <= Center; ++i) {
+    // Ưu tiên các handle ở góc và cạnh trước
+    for (int i = TopLeft; i <= Left; ++i) {
         if (getHandleRect(static_cast<Handle>(i)).contains(pos)) {
             return static_cast<Handle>(i);
         }
     }
+    // Nếu không trúng handle nào, kiểm tra xem có nằm trong vùng chọn không
     if (mapFromScene(m_selectionRect).boundingRect().contains(pos)) return Center;
     return NoHandle;
 }
 
-void PhotoEditorView::adjustSelectionToAspectRatio(const QPointF& anchor) {
-    qreal width = m_selectionRect.width();
-    qreal height = m_selectionRect.height();
+void PhotoEditorView::adjustSelectionToAspectRatio(const QPointF& /*anchor*/) {
+    // Tạm thời chưa cần đến anchor phức tạp, chỉ cần điều chỉnh dựa trên handle
+    if (m_aspectRatio <= 0) return;
 
-    // Xác định chiều nào sẽ được điều chỉnh dựa trên chiều di chuyển của chuột
-    if (m_activeHandle == Top || m_activeHandle == Bottom) {
-         width = height * m_aspectRatio;
-    } else {
-         height = width / m_aspectRatio;
+    QRectF rect = m_selectionRect;
+    qreal currentRatio = rect.width() / rect.height();
+
+    // Điều chỉnh chiều rộng hoặc chiều cao để khớp với tỷ lệ
+    if (currentRatio > m_aspectRatio) { // Rộng hơn so với tỷ lệ -> giảm chiều rộng
+        qreal newWidth = rect.height() * m_aspectRatio;
+        if (m_activeHandle == TopLeft || m_activeHandle == Left || m_activeHandle == BottomLeft) {
+            rect.setLeft(rect.right() - newWidth);
+        } else {
+            rect.setRight(rect.left() + newWidth);
+        }
+    } else { // Cao hơn so với tỷ lệ -> giảm chiều cao
+        qreal newHeight = rect.width() / m_aspectRatio;
+        if (m_activeHandle == TopLeft || m_activeHandle == Top || m_activeHandle == TopRight) {
+            rect.setTop(rect.bottom() - newHeight);
+        } else {
+            rect.setBottom(rect.top() + newHeight);
+        }
     }
-
-    QPointF newTopLeft = m_selectionRect.topLeft();
-
-    // Điều chỉnh vị trí của hình chữ nhật dựa trên điểm neo (anchor)
-    switch(m_activeHandle) {
-        case TopLeft:       newTopLeft = QPointF(anchor.x() - width, anchor.y() - height); break;
-        case Top:           newTopLeft = QPointF(anchor.x() - width / 2, anchor.y() - height); break;
-        case TopRight:      newTopLeft = QPointF(anchor.x(), anchor.y() - height); break;
-        case Left:          newTopLeft = QPointF(anchor.x() - width, anchor.y() - height / 2); break;
-        case Right:         newTopLeft = QPointF(anchor.x(), anchor.y() - height / 2); break;
-        case BottomLeft:    newTopLeft = QPointF(anchor.x() - width, anchor.y()); break;
-        case Bottom:        newTopLeft = QPointF(anchor.x() - width / 2, anchor.y()); break;
-        case BottomRight:   newTopLeft = QPointF(anchor.x(), anchor.y()); break;
-        default: break;
-    }
-
-    m_selectionRect = QRectF(newTopLeft, QSizeF(width, height));
+    m_selectionRect = rect;
 }
