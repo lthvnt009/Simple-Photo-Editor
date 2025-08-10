@@ -19,13 +19,13 @@
 #include <QFrame>
 #include <QScreen>
 
-const int THUMBNAIL_SIZE = 75;
+const int THUMBNAIL_SIZE = 80;
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
     setWindowTitle("Photo Editor - C++ & Qt & OpenCV");
-    setMinimumSize(1024, 768);
+    setMinimumSize(1280, 768);
 
     createUI();
     createActions();
@@ -60,14 +60,13 @@ void MainWindow::createUI()
         m_directoryView->hideColumn(i);
     }
 
-    m_thumbnailList = new QListWidget(this);
+    m_thumbnailList = new DraggableThumbnailList(this);
     m_thumbnailList->setViewMode(QListWidget::IconMode);
     m_thumbnailList->setIconSize(QSize(THUMBNAIL_SIZE, THUMBNAIL_SIZE));
     m_thumbnailList->setResizeMode(QListWidget::Adjust);
-    m_thumbnailList->setWordWrap(false); 
+    m_thumbnailList->setWordWrap(false); // *** SỬA LỖI 3: Không cho wrap text ***
     m_thumbnailList->setSpacing(10);
-    m_thumbnailList->setAcceptDrops(false);
-    m_thumbnailList->setDragEnabled(true);
+    m_thumbnailList->setSelectionMode(QAbstractItemView::SingleSelection);
 
     m_leftSplitter = new QSplitter(Qt::Vertical, this);
     m_leftSplitter->addWidget(m_directoryView);
@@ -84,7 +83,7 @@ void MainWindow::createUI()
     m_mainSplitter = new QSplitter(Qt::Horizontal, this);
     m_mainSplitter->addWidget(m_leftSplitter);
     m_mainSplitter->addWidget(m_mainAreaStackedWidget);
-    m_mainSplitter->setSizes({300, 700});
+    m_mainSplitter->setSizes({300, 900});
 
     setCentralWidget(m_mainSplitter);
 }
@@ -95,12 +94,9 @@ QIcon MainWindow::createCropIcon() {
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(QPen(palette().color(QPalette::WindowText), 2));
-    painter.drawEllipse(6, 6, 8, 8);
-    painter.drawEllipse(18, 6, 8, 8);
-    painter.drawLine(10, 14, 16, 20);
-    painter.drawLine(22, 14, 16, 20);
-    painter.drawLine(16, 20, 10, 26);
-    painter.drawLine(16, 20, 22, 26);
+    painter.drawRect(4,4,24,24);
+    painter.drawLine(10,4,10,28);
+    painter.drawLine(4,18,28,18);
     return QIcon(pixmap);
 }
 
@@ -223,7 +219,7 @@ void MainWindow::createMainToolbar()
     connect(resizeAct, &QAction::triggered, this, &MainWindow::showResizePanel);
     mainToolBar->addAction(resizeAct);
 
-    QAction *flipAct = new QAction(createFlipIcon(false), "Lật", this);
+    QAction *flipAct = new QAction(createFlipIcon(false), "Lật & Thẳng", this);
     connect(flipAct, &QAction::triggered, this, &MainWindow::showFlipPanel);
     mainToolBar->addAction(flipAct);
 
@@ -239,7 +235,7 @@ void MainWindow::createMainToolbar()
 }
 
 void MainWindow::createContextualToolbars() {
-    addToolBarBreak(); // Ngắt dòng để toolbar mới nằm bên dưới
+    addToolBarBreak(); 
 
     m_cropToolBar = new QToolBar("Cắt", this);
     m_cropToolBar->addWidget(createCropPanel());
@@ -251,7 +247,7 @@ void MainWindow::createContextualToolbars() {
     addToolBar(m_resizeToolBar);
     m_resizeToolBar->hide();
 
-    m_flipToolBar = new QToolBar("Lật", this);
+    m_flipToolBar = new QToolBar("Lật & Thẳng", this);
     m_flipToolBar->addWidget(createFlipPanel());
     addToolBar(m_flipToolBar);
     m_flipToolBar->hide();
@@ -260,140 +256,142 @@ void MainWindow::createContextualToolbars() {
     m_rotateToolBar->addWidget(createRotatePanel());
     addToolBar(m_rotateToolBar);
     m_rotateToolBar->hide();
-}
 
+    // *** SỬA LỖI 4: Tạo toolbar mới cho xoay tự do và làm thẳng ***
+    m_freeRotateToolBar = new QToolBar("Xoay tự do", this);
+    m_freeRotateToolBar->addWidget(createFreeRotatePanel());
+    addToolBar(m_freeRotateToolBar);
+    m_freeRotateToolBar->hide();
+
+    m_straightenToolBar = new QToolBar("Làm thẳng", this);
+    m_straightenToolBar->addWidget(createStraightenPanel());
+    addToolBar(m_straightenToolBar);
+    m_straightenToolBar->hide();
+}
 
 QWidget* MainWindow::createCropPanel() {
     QWidget *panel = new QWidget();
     QHBoxLayout *layout = new QHBoxLayout(panel);
-    m_cropRatioGroup = new QActionGroup(this);
-    m_cropRatioGroup->setExclusive(true);
+    layout->setContentsMargins(10, 2, 10, 2);
+    m_cropRatioGroup = new QButtonGroup(this);
 
-    auto createRatioButton = [&](const QString& text, const QVariant& data) {
-        QAction* action = new QAction(text, this);
-        action->setCheckable(true);
-        action->setData(data);
-        m_cropRatioGroup->addAction(action);
-        QToolButton* button = new QToolButton();
-        button->setDefaultAction(action);
-        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        return button;
-    };
+    QRadioButton* freeRatio = new QRadioButton("Tự do");
+    QRadioButton* ratio11 = new QRadioButton("1:1");
+    QRadioButton* ratio43 = new QRadioButton("4:3");
+    QRadioButton* ratio169 = new QRadioButton("16:9");
+    QRadioButton* customRatio = new QRadioButton("Tùy chỉnh");
 
-    layout->addWidget(createRatioButton("Tự do", 0.0));
-    layout->addWidget(createRatioButton("1 : 1", 1.0));
-    layout->addWidget(createRatioButton("4 : 3", 4.0/3.0));
-    QAction* defaultAction = m_cropRatioGroup->addAction(new QAction("16 : 9", this));
-    defaultAction->setCheckable(true);
-    defaultAction->setData(16.0/9.0);
-    defaultAction->setChecked(true); // Mặc định
-    QToolButton* defaultButton = new QToolButton();
-    defaultButton->setDefaultAction(defaultAction);
-    defaultButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    layout->addWidget(defaultButton);
-    
-    QAction* customAction = new QAction("Tùy chỉnh", this);
-    customAction->setCheckable(true);
-    customAction->setData(-1.0); // Dấu hiệu cho tùy chỉnh
-    m_cropRatioGroup->addAction(customAction);
-    QToolButton* customButton = new QToolButton();
-    customButton->setDefaultAction(customAction);
-    customButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    layout->addWidget(customButton);
+    m_cropRatioGroup->addButton(freeRatio, 0);
+    m_cropRatioGroup->addButton(ratio11, 1);
+    m_cropRatioGroup->addButton(ratio43, 2);
+    m_cropRatioGroup->addButton(ratio169, 3);
+    m_cropRatioGroup->addButton(customRatio, 4);
 
-    connect(m_cropRatioGroup, &QActionGroup::triggered, this, &MainWindow::startRatioCrop);
-    connect(customAction, &QAction::toggled, this, &MainWindow::toggleCustomCropPanel);
+    ratio169->setChecked(true);
 
-    // Panel tùy chỉnh (ẩn ban đầu)
-    m_customCropWidget = new QWidget();
-    QVBoxLayout* customLayout = new QVBoxLayout(m_customCropWidget);
-    m_customCropWidget->setVisible(false);
-    
-    m_customRatioRadio = new QRadioButton("Nhập tỉ lệ");
-    QHBoxLayout* ratioLayout = new QHBoxLayout();
+    layout->addWidget(freeRatio);
+    layout->addWidget(ratio11);
+    layout->addWidget(ratio43);
+    layout->addWidget(ratio169);
+    layout->addWidget(customRatio);
+
+    m_customCropInputsWidget = new QWidget();
+    QHBoxLayout* customLayout = new QHBoxLayout(m_customCropInputsWidget);
+    customLayout->setContentsMargins(0,0,0,0);
+
+    m_customRatioRadio = new QRadioButton("Tỉ lệ:");
     m_customRatioWidthEdit = new QLineEdit("16");
+    m_customRatioWidthEdit->setValidator(new QIntValidator(1, 9999, this));
+    m_customRatioWidthEdit->setMaximumWidth(40);
     m_customRatioHeightEdit = new QLineEdit("9");
-    ratioLayout->addWidget(m_customRatioWidthEdit);
-    ratioLayout->addWidget(new QLabel(":"));
-    ratioLayout->addWidget(m_customRatioHeightEdit);
-    
-    m_customDimRadio = new QRadioButton("Nhập kích thước (px)");
-    QHBoxLayout* dimLayout = new QHBoxLayout();
+    m_customRatioHeightEdit->setValidator(new QIntValidator(1, 9999, this));
+    m_customRatioHeightEdit->setMaximumWidth(40);
+
+    m_customDimRadio = new QRadioButton("Kích thước:");
     m_customDimWidthEdit = new QLineEdit("1920");
+    m_customDimWidthEdit->setValidator(new QIntValidator(1, 99999, this));
+    m_customDimWidthEdit->setMaximumWidth(50);
     m_customDimHeightEdit = new QLineEdit("1080");
-    dimLayout->addWidget(m_customDimWidthEdit);
-    dimLayout->addWidget(new QLabel("x"));
-    dimLayout->addWidget(m_customDimHeightEdit);
-    
-    customLayout->addWidget(m_customRatioRadio);
-    customLayout->addLayout(ratioLayout);
-    customLayout->addWidget(m_customDimRadio);
-    customLayout->addLayout(dimLayout);
+    m_customDimHeightEdit->setValidator(new QIntValidator(1, 99999, this));
+    m_customDimHeightEdit->setMaximumWidth(50);
+
     m_customRatioRadio->setChecked(true);
 
-    layout->addWidget(m_customCropWidget);
-    layout->addStretch(); 
+    customLayout->addWidget(m_customRatioRadio);
+    customLayout->addWidget(m_customRatioWidthEdit);
+    customLayout->addWidget(new QLabel(":"));
+    customLayout->addWidget(m_customRatioHeightEdit);
+    customLayout->addSpacing(20);
+    customLayout->addWidget(m_customDimRadio);
+    customLayout->addWidget(m_customDimWidthEdit);
+    customLayout->addWidget(new QLabel("x"));
+    customLayout->addWidget(m_customDimHeightEdit);
+
+    m_customCropInputsWidget->setVisible(false);
+    layout->addWidget(m_customCropInputsWidget);
+
+    layout->addStretch();
+    QPushButton *applyBtn = new QPushButton("Áp dụng Cắt");
+    layout->addWidget(applyBtn);
+
+    connect(m_cropRatioGroup, QOverload<int>::of(&QButtonGroup::idClicked), this, &MainWindow::onCropRatioSelected);
+    connect(applyBtn, &QPushButton::clicked, this, &MainWindow::applyCropFromView);
 
     return panel;
 }
 
+// *** SỬA LỖI 2: Điều chỉnh layout cho gọn hơn ***
 QWidget* MainWindow::createResizePanel() {
     QWidget *panel = new QWidget();
     QHBoxLayout *layout = new QHBoxLayout(panel);
     layout->setSpacing(10);
-    
-    m_resizeModeGroup = new QActionGroup(this);
-    m_resizeModeGroup->setExclusive(true);
+    layout->setContentsMargins(10, 2, 10, 2);
 
-    QAction* pixelAction = new QAction("Theo Pixel", this);
-    pixelAction->setCheckable(true);
-    pixelAction->setChecked(true);
-    m_resizeModeGroup->addAction(pixelAction);
-    QToolButton* pixelButton = new QToolButton();
-    pixelButton->setDefaultAction(pixelAction);
-    pixelButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    layout->addWidget(pixelButton);
+    m_resizeModeGroup = new QButtonGroup(this);
 
+    // --- Pixel Group ---
+    QRadioButton* pixelRadio = new QRadioButton("Theo Pixel:");
     m_widthEdit = new QLineEdit();
     m_widthEdit->setPlaceholderText("Rộng");
     m_widthEdit->setValidator(new QIntValidator(1, 99999, this));
-    m_widthEdit->setStyleSheet("background-color: white; color: black;");
     m_widthEdit->setMaximumWidth(60);
     m_heightEdit = new QLineEdit();
     m_heightEdit->setPlaceholderText("Cao");
     m_heightEdit->setValidator(new QIntValidator(1, 99999, this));
-    m_heightEdit->setStyleSheet("background-color: white; color: black;");
     m_heightEdit->setMaximumWidth(60);
-    QPushButton *applyPixelBtn = new QPushButton("Áp dụng");
-    connect(applyPixelBtn, &QPushButton::clicked, this, &MainWindow::applyPixelResize);
-    layout->addWidget(m_widthEdit);
-    layout->addWidget(new QLabel("x"));
-    layout->addWidget(m_heightEdit);
-    layout->addWidget(applyPixelBtn);
     
-    QFrame* separator = new QFrame();
-    separator->setFrameShape(QFrame::VLine);
-    separator->setFrameShadow(QFrame::Sunken);
-    layout->addWidget(separator);
-    
-    QAction* percentAction = new QAction("Theo Phần trăm", this);
-    percentAction->setCheckable(true);
-    m_resizeModeGroup->addAction(percentAction);
-    QToolButton* percentButton = new QToolButton();
-    percentButton->setDefaultAction(percentAction);
-    percentButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    layout->addWidget(percentButton);
+    m_resizeModeGroup->addButton(pixelRadio, 0);
 
+    // --- Percent Group ---
+    QRadioButton* percentRadio = new QRadioButton("Theo %:");
     m_percentEdit = new QLineEdit();
     m_percentEdit->setPlaceholderText("%");
     m_percentEdit->setValidator(new QIntValidator(1, 1000, this));
-    m_percentEdit->setStyleSheet("background-color: white; color: black;");
     m_percentEdit->setMaximumWidth(50);
-    QPushButton *applyPercentBtn = new QPushButton("Áp dụng");
-    connect(applyPercentBtn, &QPushButton::clicked, this, &MainWindow::applyPercentResize);
+
+    m_resizeModeGroup->addButton(percentRadio, 1);
+
+    // --- Main Layout ---
+    layout->addWidget(pixelRadio);
+    layout->addWidget(m_widthEdit);
+    layout->addWidget(new QLabel("x"));
+    layout->addWidget(m_heightEdit);
+    layout->addSpacing(20);
+    layout->addWidget(percentRadio);
     layout->addWidget(m_percentEdit);
-    layout->addWidget(applyPercentBtn);
     layout->addStretch();
+    QPushButton *applyBtn = new QPushButton("Áp dụng");
+    layout->addWidget(applyBtn);
+
+    pixelRadio->setChecked(true);
+    m_percentEdit->setEnabled(false);
+
+    connect(m_resizeModeGroup, QOverload<int>::of(&QButtonGroup::idClicked), this, [=](int id){
+        m_widthEdit->setEnabled(id == 0);
+        m_heightEdit->setEnabled(id == 0);
+        m_percentEdit->setEnabled(id == 1);
+    });
+    connect(applyBtn, &QPushButton::clicked, this, &MainWindow::applyResize);
 
     return panel;
 }
@@ -412,8 +410,20 @@ QWidget* MainWindow::createFlipPanel() {
     flipHBtn->setToolTip("Lật ngang");
     connect(flipHBtn, &QToolButton::clicked, this, &MainWindow::flipHorizontal);
 
+    QFrame* separator = new QFrame();
+    separator->setFrameShape(QFrame::VLine);
+    separator->setFrameShadow(QFrame::Sunken);
+
+    // *** SỬA LỖI 4: Nút làm thẳng sẽ mở panel riêng ***
+    QToolButton *straightenBtn = new QToolButton();
+    straightenBtn->setIcon(createStraightenIcon());
+    straightenBtn->setToolTip("Làm thẳng ảnh...");
+    connect(straightenBtn, &QToolButton::clicked, this, &MainWindow::showStraightenPanel);
+
     layout->addWidget(flipVBtn);
     layout->addWidget(flipHBtn);
+    layout->addWidget(separator);
+    layout->addWidget(straightenBtn);
     layout->addStretch();
 
     return panel;
@@ -433,35 +443,100 @@ QWidget* MainWindow::createRotatePanel() {
     rotRightBtn->setToolTip("Xoay phải 90°");
     connect(rotRightBtn, &QToolButton::clicked, this, &MainWindow::rotateRight);
 
+    // *** SỬA LỖI 4: Nút xoay tự do sẽ mở panel riêng ***
     QToolButton *freeRotateBtn = new QToolButton();
     freeRotateBtn->setIcon(createFreeRotateIcon());
     freeRotateBtn->setToolTip("Xoay tự do...");
-    connect(freeRotateBtn, &QToolButton::clicked, this, &MainWindow::freeRotate);
-
-    QToolButton *straightenBtn = new QToolButton();
-    straightenBtn->setIcon(createStraightenIcon());
-    straightenBtn->setToolTip("Làm thẳng ảnh...");
-    connect(straightenBtn, &QToolButton::clicked, this, &MainWindow::straighten);
+    connect(freeRotateBtn, &QToolButton::clicked, this, &MainWindow::showFreeRotatePanel);
 
     layout->addWidget(rotLeftBtn);
     layout->addWidget(rotRightBtn);
     layout->addWidget(freeRotateBtn);
-    layout->addWidget(straightenBtn);
     layout->addStretch();
 
     return panel;
 }
+
+// *** SỬA LỖI 4: Panel mới cho xoay tự do ***
+QWidget* MainWindow::createFreeRotatePanel() {
+    QWidget* panel = new QWidget();
+    QHBoxLayout* layout = new QHBoxLayout(panel);
+    layout->setContentsMargins(10, 2, 10, 2);
+    layout->setSpacing(10);
+
+    m_freeRotateSlider = new QSlider(Qt::Horizontal);
+    m_freeRotateSlider->setRange(-180, 180);
+    m_freeRotateSlider->setValue(0);
+    m_freeRotateSlider->setTickPosition(QSlider::TicksBelow);
+
+    m_freeRotateSpinBox = new QDoubleSpinBox();
+    m_freeRotateSpinBox->setRange(-180.0, 180.0);
+    m_freeRotateSpinBox->setSingleStep(0.1);
+    m_freeRotateSpinBox->setSuffix("°");
+
+    QPushButton* applyBtn = new QPushButton("Áp dụng");
+    QPushButton* cancelBtn = new QPushButton("Hủy");
+
+    layout->addWidget(new QLabel("Góc:"));
+    layout->addWidget(m_freeRotateSlider);
+    layout->addWidget(m_freeRotateSpinBox);
+    layout->addStretch();
+    layout->addWidget(applyBtn);
+    layout->addWidget(cancelBtn);
+
+    connect(m_freeRotateSlider, &QSlider::valueChanged, this, &MainWindow::performFreeRotation);
+    connect(m_freeRotateSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double val){
+        performFreeRotation(static_cast<int>(val));
+    });
+    connect(applyBtn, &QPushButton::clicked, this, &MainWindow::applyRotation);
+    connect(cancelBtn, &QPushButton::clicked, this, &MainWindow::cancelRotation);
+
+    return panel;
+}
+
+// *** SỬA LỖI 4: Panel mới cho làm thẳng ***
+QWidget* MainWindow::createStraightenPanel() {
+    QWidget* panel = new QWidget();
+    QHBoxLayout* layout = new QHBoxLayout(panel);
+    layout->setContentsMargins(10, 2, 10, 2);
+    layout->setSpacing(10);
+
+    m_straightenSlider = new QSlider(Qt::Horizontal);
+    m_straightenSlider->setRange(-45, 45);
+    m_straightenSlider->setValue(0);
+    m_straightenSlider->setTickPosition(QSlider::TicksBelow);
+
+    m_straightenSpinBox = new QDoubleSpinBox();
+    m_straightenSpinBox->setRange(-45.0, 45.0);
+    m_straightenSpinBox->setSingleStep(0.1);
+    m_straightenSpinBox->setSuffix("°");
+
+    QPushButton* applyBtn = new QPushButton("Áp dụng");
+    QPushButton* cancelBtn = new QPushButton("Hủy");
+
+    layout->addWidget(new QLabel("Nghiêng:"));
+    layout->addWidget(m_straightenSlider);
+    layout->addWidget(m_straightenSpinBox);
+    layout->addStretch();
+    layout->addWidget(applyBtn);
+    layout->addWidget(cancelBtn);
+    
+    connect(m_straightenSlider, &QSlider::valueChanged, this, &MainWindow::performStraighten);
+    connect(m_straightenSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double val){
+        performStraighten(static_cast<int>(val));
+    });
+    connect(applyBtn, &QPushButton::clicked, this, &MainWindow::applyRotation);
+    connect(cancelBtn, &QPushButton::clicked, this, &MainWindow::cancelRotation);
+
+    return panel;
+}
+
 
 QWidget* MainWindow::createMergePanel() {
     QWidget *panel = new QWidget();
     QVBoxLayout *mainLayout = new QVBoxLayout(panel);
 
     m_mergeImageList = new MergeListWidget(this);
-    m_mergeImageList->setFlow(QListWidget::LeftToRight);
-    m_mergeImageList->setWrapping(true);
-    m_mergeImageList->setResizeMode(QListWidget::Adjust);
-    m_mergeImageList->setIconSize(QSize(80, 80));
-    m_mergeImageList->setDragDropMode(QAbstractItemView::InternalMove);
 
     QHBoxLayout *buttonLayout = new QHBoxLayout();
     QPushButton *addBtn = new QPushButton("Thêm ảnh...");
@@ -516,32 +591,79 @@ void MainWindow::createConnections()
     connect(m_undoAct, &QAction::triggered, this, &MainWindow::undo);
     connect(m_redoAct, &QAction::triggered, this, &MainWindow::redo);
     connect(m_photoView, &PhotoEditorView::cropConfirmed, this, &MainWindow::applyCropFromView);
+    connect(m_photoView, &PhotoEditorView::imageDropped, this, &MainWindow::onImageDropped);
+    connect(m_mergeImageList, &MergeListWidget::imagesDropped, this, &MainWindow::addDroppedImagesToMergeList);
 }
 
 void MainWindow::toggleContextualToolbar(QToolBar* toolbar) {
-    // Hide all other contextual toolbars
+    // Hủy thao tác xoay/làm thẳng nếu đang thực hiện
+    if (!m_matBeforeRotation.empty()) {
+        cancelRotation();
+    }
+
+    bool isVisible = toolbar ? toolbar->isVisible() : false;
+
     m_cropToolBar->hide();
     m_resizeToolBar->hide();
     m_flipToolBar->hide();
     m_rotateToolBar->hide();
+    m_freeRotateToolBar->hide();
+    m_straightenToolBar->hide();
+    
+    if (toolbar && !isVisible) {
+        toolbar->show();
+    }
 
-    // Toggle the requested one
-    if (toolbar) {
-        toolbar->setVisible(!toolbar->isVisible());
+    if (!m_cropToolBar->isVisible()) {
+         m_photoView->setMode(PhotoEditorView::Mode::None);
     }
 }
 
 void MainWindow::showCropPanel() {
+    exitMergeMode();
     toggleContextualToolbar(m_cropToolBar);
+    if (m_cropToolBar->isVisible()) {
+        onCropRatioSelected(m_cropRatioGroup->checkedId());
+    }
 }
 void MainWindow::showResizePanel() {
+    exitMergeMode();
     toggleContextualToolbar(m_resizeToolBar);
 }
 void MainWindow::showFlipPanel() {
+    exitMergeMode();
     toggleContextualToolbar(m_flipToolBar);
 }
 void MainWindow::showRotatePanel() {
+    exitMergeMode();
     toggleContextualToolbar(m_rotateToolBar);
+}
+
+// *** SỬA LỖI 4: Slots mới để hiển thị panel ***
+void MainWindow::showFreeRotatePanel() {
+    exitMergeMode();
+    startRotation(m_freeRotateToolBar);
+}
+
+void MainWindow::showStraightenPanel() {
+    exitMergeMode();
+    startRotation(m_straightenToolBar);
+}
+
+void MainWindow::startRotation(QToolBar* toolbar) {
+    if (m_currentMat.empty()) return;
+    toggleContextualToolbar(toolbar);
+    if (toolbar->isVisible()) {
+        m_matBeforeRotation = m_currentMat.clone();
+        // Reset slider/spinbox
+        if (toolbar == m_freeRotateToolBar) {
+            m_freeRotateSlider->setValue(0);
+            m_freeRotateSpinBox->setValue(0.0);
+        } else if (toolbar == m_straightenToolBar) {
+            m_straightenSlider->setValue(0);
+            m_straightenSpinBox->setValue(0.0);
+        }
+    }
 }
 
 
@@ -609,7 +731,8 @@ void MainWindow::loadThumbnails(const QString &path)
 
             if (thumbnail.isNull()) continue;
             
-            QString elidedText = fm.elidedText(fileName, Qt::ElideRight, THUMBNAIL_SIZE + 10);
+            // *** SỬA LỖI 3: Cắt text cho vừa thumbnail ***
+            QString elidedText = fm.elidedText(fileName, Qt::ElideRight, THUMBNAIL_SIZE);
 
             QMetaObject::invokeMethod(this, [this, elidedText, filePath, thumbnail]() {
                 QListWidgetItem *item = new QListWidgetItem(QIcon(thumbnail), elidedText);
@@ -630,7 +753,21 @@ void MainWindow::onDirectorySelected(const QModelIndex &index)
 
 void MainWindow::onThumbnailSelected(QListWidgetItem *item)
 {
-    m_currentImagePath = item->data(Qt::UserRole).toString();
+    openImage(item->data(Qt::UserRole).toString());
+}
+
+void MainWindow::onImageDropped(const QString& filePath)
+{
+    openImage(filePath);
+}
+
+void MainWindow::openImage(const QString& filePath) {
+    if (filePath.isEmpty()) return;
+
+    exitMergeMode();
+    toggleContextualToolbar(nullptr); // Tắt mọi toolbar chức năng
+
+    m_currentImagePath = filePath;
     m_currentMat = ImageProcessor::loadImageFromPath(m_currentImagePath);
     
     m_undoStack.clear();
@@ -643,6 +780,7 @@ void MainWindow::onThumbnailSelected(QListWidgetItem *item)
         QMessageBox::warning(this, "Lỗi", "Không thể mở ảnh: " + m_currentImagePath);
     }
 }
+
 
 void MainWindow::onThumbnailGenerationFinished()
 {
@@ -710,13 +848,17 @@ void MainWindow::redo() {
 
 void MainWindow::applyCropFromView()
 {
-    pushToUndoStack();
     if (m_currentMat.empty()) return;
 
     QRectF selectionRect = m_photoView->getSelectionInSceneCoords();
-    if (selectionRect.isEmpty()) return;
+    if (selectionRect.isEmpty() || !selectionRect.isValid()) {
+        QMessageBox::information(this, "Thông báo", "Vui lòng chọn một vùng để cắt.");
+        return;
+    }
     
-    QGraphicsPixmapItem* pixmapItem = qgraphicsitem_cast<QGraphicsPixmapItem*>(m_photoView->scene()->items().first());
+    pushToUndoStack();
+    
+    QGraphicsPixmapItem* pixmapItem = m_photoView->getPhotoItem();
     if (!pixmapItem) return;
 
     QRectF itemRect = pixmapItem->mapFromScene(selectionRect).boundingRect();
@@ -730,50 +872,63 @@ void MainWindow::applyCropFromView()
         m_photoView->setPhoto(ImageProcessor::cvMatToQPixmap(m_currentMat));
     } else {
         QMessageBox::warning(this, "Lỗi", "Không thể cắt ảnh. Vùng chọn có thể nằm ngoài ảnh.");
+        m_undoStack.pop();
     }
     
     m_photoView->setMode(PhotoEditorView::Mode::None);
     updateUndoRedoActions();
 }
 
-void MainWindow::applyPixelResize() {
-    if (m_currentMat.empty() || m_widthEdit->text().isEmpty() || m_heightEdit->text().isEmpty()) return;
-    pushToUndoStack();
-    int w = m_widthEdit->text().toInt();
-    int h = m_heightEdit->text().toInt();
-    cv::Mat resizedMat = ImageProcessor::resize(m_currentMat, w, h, true);
+void MainWindow::applyResize() {
+    if (m_currentMat.empty()) return;
+    
+    int mode = m_resizeModeGroup->checkedId();
+    cv::Mat resizedMat;
+
+    if (mode == 0) { // Theo Pixel
+        if (m_widthEdit->text().isEmpty() || m_heightEdit->text().isEmpty()) return;
+        int w = m_widthEdit->text().toInt();
+        int h = m_heightEdit->text().toInt();
+        resizedMat = ImageProcessor::resize(m_currentMat, w, h, true);
+    } else { // Theo Phần trăm
+        if (m_percentEdit->text().isEmpty()) return;
+        double percentage = m_percentEdit->text().toDouble();
+        resizedMat = ImageProcessor::resize(m_currentMat, percentage);
+    }
+
     if (!resizedMat.empty()) {
+        pushToUndoStack();
         m_currentMat = resizedMat.clone();
         m_photoView->setPhoto(ImageProcessor::cvMatToQPixmap(m_currentMat));
+        updateUndoRedoActions();
     }
-    updateUndoRedoActions();
 }
 
-void MainWindow::applyPercentResize() {
-    if (m_currentMat.empty() || m_percentEdit->text().isEmpty()) return;
-    pushToUndoStack();
-    double percentage = m_percentEdit->text().toDouble();
-    cv::Mat resizedMat = ImageProcessor::resize(m_currentMat, percentage);
-    if (!resizedMat.empty()) {
-        m_currentMat = resizedMat.clone();
-        m_photoView->setPhoto(ImageProcessor::cvMatToQPixmap(m_currentMat));
+// *** SỬA LỖI 1: Luôn kích hoạt chế độ cắt khi panel hiện ***
+void MainWindow::onCropRatioSelected(int id) {
+    if (m_currentMat.empty()) {
+        return;
     }
-    updateUndoRedoActions();
-}
 
-void MainWindow::startRatioCrop(QAction* action) {
-    if (!action) return;
+    m_customCropInputsWidget->setVisible(id == 4);
 
-    double ratio = action->data().toDouble();
-    if (ratio < 0) { // Tùy chỉnh
-        if (m_customRatioRadio->isChecked()) {
-            double w = m_customRatioWidthEdit->text().toDouble();
-            double h = m_customRatioHeightEdit->text().toDouble();
-            if (h > 0) ratio = w / h; else ratio = 0.0;
-        } else { // Kích thước
-            double w = m_customDimWidthEdit->text().toDouble();
-            double h = m_customDimHeightEdit->text().toDouble();
-            if (h > 0) ratio = w / h; else ratio = 0.0;
+    double ratio = 0.0;
+    switch(id) {
+        case 0: ratio = 0.0; break;
+        case 1: ratio = 1.0; break;
+        case 2: ratio = 4.0 / 3.0; break;
+        case 3: ratio = 16.0 / 9.0; break;
+        case 4: {
+            if (m_customRatioRadio->isChecked()) {
+                double w = m_customRatioWidthEdit->text().toDouble();
+                double h = m_customRatioHeightEdit->text().toDouble();
+                if (h > 0) ratio = w / h;
+            } else {
+                double w = m_customDimWidthEdit->text().toDouble();
+                double h = m_customDimHeightEdit->text().toDouble();
+                 if (h > 0) ratio = w / h;
+            }
+            break;
         }
     }
     
@@ -782,22 +937,38 @@ void MainWindow::startRatioCrop(QAction* action) {
     m_photoView->setFocus();
 }
 
-void MainWindow::toggleCustomCropPanel(bool checked) {
-    m_customCropWidget->setVisible(checked);
-    if (checked) {
-        startRatioCrop(m_cropRatioGroup->checkedAction());
-    }
-}
-
-
+// *** SỬA LỖI 1 (Gộp ảnh): Chỉnh sửa cách tạo item ***
 void MainWindow::addImagesToMergeList() {
     QStringList filePaths = QFileDialog::getOpenFileNames(this, "Chọn ảnh để gộp", QDir::homePath(), "Image Files (*.png *.jpg *.jpeg *.bmp)");
     for (const QString& path : filePaths) {
-        QListWidgetItem* item = new QListWidgetItem(QIcon(path), QFileInfo(path).fileName());
+        QPixmap pixmap(path);
+        if (pixmap.isNull()) continue;
+        
+        QListWidgetItem* item = new QListWidgetItem();
+        item->setIcon(QIcon(pixmap.scaled(m_mergeImageList->iconSize(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        item->setSizeHint(m_mergeImageList->iconSize() + QSize(10,10));
         item->setData(Qt::UserRole, path);
+        // Đảm bảo không có text và không có vùng chọn text
+        item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
         m_mergeImageList->addItem(item);
     }
 }
+
+void MainWindow::addDroppedImagesToMergeList(const QList<QUrl>& urls) {
+    for (const QUrl& url : urls) {
+        QString path = url.toLocalFile();
+        QPixmap pixmap(path);
+        if (pixmap.isNull()) continue;
+
+        QListWidgetItem* item = new QListWidgetItem();
+        item->setIcon(QIcon(pixmap.scaled(m_mergeImageList->iconSize(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        item->setSizeHint(m_mergeImageList->iconSize() + QSize(10,10));
+        item->setData(Qt::UserRole, path);
+        item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
+        m_mergeImageList->addItem(item);
+    }
+}
+
 
 void MainWindow::removeSelectedMergeImage() {
     qDeleteAll(m_mergeImageList->selectedItems());
@@ -870,12 +1041,12 @@ cv::Mat MainWindow::generateMergedImage() {
 
 
 void MainWindow::executeMerge() {
-    pushToUndoStack();
     cv::Mat result = generateMergedImage();
     if (result.empty()) {
         QMessageBox::warning(this, "Lỗi", "Không thể tạo ảnh gộp. Vui lòng kiểm tra lại danh sách ảnh.");
         return;
     }
+    pushToUndoStack();
     m_currentMat = result.clone();
     m_photoView->setPhoto(ImageProcessor::cvMatToQPixmap(m_currentMat));
     exitMergeMode();
@@ -895,9 +1066,9 @@ void MainWindow::previewMerge() {
     QPixmap pixmap = ImageProcessor::cvMatToQPixmap(result);
     
     QScreen *screen = QGuiApplication::primaryScreen();
-    QSize screenSize = screen->size();
-    if (pixmap.width() > screenSize.width() * 0.8 || pixmap.height() > screenSize.height() * 0.8) {
-        pixmap = pixmap.scaled(screenSize * 0.8, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QRect screenGeometry = screen->geometry();
+    if (pixmap.width() > screenGeometry.width() * 0.8 || pixmap.height() > screenGeometry.height() * 0.8) {
+        pixmap = pixmap.scaled(screenGeometry.size() * 0.8, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     imageLabel->setPixmap(pixmap);
     QVBoxLayout *layout = new QVBoxLayout;
@@ -939,29 +1110,48 @@ void MainWindow::rotateRight() {
     updateUndoRedoActions();
 }
 
-void MainWindow::freeRotate() {
-    if (m_currentMat.empty()) return;
-    bool ok;
-    double angle = QInputDialog::getDouble(this, "Xoay tự do", "Nhập góc xoay:", 0, -360, 360, 1, &ok);
-    if (ok) {
-        pushToUndoStack();
-        m_currentMat = ImageProcessor::rotateArbitrary(m_currentMat, angle);
-        m_photoView->setPhoto(ImageProcessor::cvMatToQPixmap(m_currentMat));
-        updateUndoRedoActions();
+// *** SỬA LỖI 4: Slots mới cho panel xoay/làm thẳng ***
+void MainWindow::performFreeRotation(int angle) {
+    if (m_matBeforeRotation.empty()) return;
+    
+    // Cập nhật spinbox tương ứng
+    if (m_freeRotateSpinBox->value() != angle) {
+        m_freeRotateSpinBox->setValue(angle);
     }
+    
+    m_currentMat = ImageProcessor::rotateArbitrary(m_matBeforeRotation, angle);
+    m_photoView->setPhoto(ImageProcessor::cvMatToQPixmap(m_currentMat));
 }
 
-void MainWindow::straighten() {
-    if (m_currentMat.empty()) return;
-    bool ok;
-    double angle = QInputDialog::getDouble(this, "Làm thẳng ảnh", "Nhập góc nghiêng:", 0, -45, 45, 1, &ok);
-    if (ok) {
-        pushToUndoStack();
-        m_currentMat = ImageProcessor::rotateArbitrary(m_currentMat, angle);
-        m_photoView->setPhoto(ImageProcessor::cvMatToQPixmap(m_currentMat));
-        updateUndoRedoActions();
+void MainWindow::performStraighten(int angle) {
+    if (m_matBeforeRotation.empty()) return;
+
+    // Cập nhật spinbox tương ứng
+    if (m_straightenSpinBox->value() != angle) {
+        m_straightenSpinBox->setValue(angle);
     }
+
+    m_currentMat = ImageProcessor::rotateArbitrary(m_matBeforeRotation, angle);
+    m_photoView->setPhoto(ImageProcessor::cvMatToQPixmap(m_currentMat));
 }
+
+void MainWindow::applyRotation() {
+    if (m_matBeforeRotation.empty()) return;
+    m_undoStack.push(m_matBeforeRotation);
+    m_redoStack.clear();
+    updateUndoRedoActions();
+    m_matBeforeRotation = cv::Mat(); // Xóa ảnh tạm
+    toggleContextualToolbar(nullptr); // Ẩn panel
+}
+
+void MainWindow::cancelRotation() {
+    if (m_matBeforeRotation.empty()) return;
+    m_currentMat = m_matBeforeRotation.clone();
+    m_photoView->setPhoto(ImageProcessor::cvMatToQPixmap(m_currentMat));
+    m_matBeforeRotation = cv::Mat(); // Xóa ảnh tạm
+    toggleContextualToolbar(nullptr); // Ẩn panel
+}
+
 
 void MainWindow::showMergePanel() {
     toggleContextualToolbar(nullptr);
@@ -970,10 +1160,4 @@ void MainWindow::showMergePanel() {
 
 void MainWindow::exitMergeMode() {
     m_mainAreaStackedWidget->setCurrentIndex(0);
-}
-
-void MainWindow::clearCanvasForMerge()
-{
-    m_mergeImageList->clear();
-    QMessageBox::information(this, "Gộp ảnh", "Hãy thêm các ảnh bạn muốn gộp vào danh sách.");
 }

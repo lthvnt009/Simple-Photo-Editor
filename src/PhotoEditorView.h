@@ -29,6 +29,7 @@ public:
     void setCropAspectRatio(double ratio);
     
     QRectF getSelectionInSceneCoords() const;
+    QGraphicsPixmapItem* getPhotoItem() const { return m_photoItem; }
 
     void mergeImage(const QPixmap& pixmap);
     void bringToFront();
@@ -36,6 +37,7 @@ public:
 
 signals:
     void cropConfirmed();
+    void imageDropped(const QString& filePath); // Signal mới
 
 protected:
     void mousePressEvent(QMouseEvent *event) override;
